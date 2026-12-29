@@ -29,7 +29,12 @@ def test_github_config_loads_with_horizon_schema():
     ).load_config()
 
     assert config.ai.languages == ["zh"]
-    assert config.digest.max_items == 12
+    assert config.ai.throttle_sec == 4
+    assert config.ai.analysis_concurrency == 2
+    assert config.ai.enrichment_concurrency == 2
+    assert config.sources.hackernews.fetch_top_stories == 15
+    assert config.sources.reddit.enabled is False
+    assert config.digest.max_items == 8
     assert config.webhook is not None
     assert config.webhook.enabled is False
     rss = {feed.name: feed for feed in config.sources.rss}
@@ -71,10 +76,24 @@ def test_prepare_selects_gemini_when_only_google_key_exists(tmp_path, monkeypatc
     prepare.prepare_config(source=GITHUB_CONFIG, target=target)
     data = json.loads(target.read_text(encoding="utf-8"))
 
-    assert data["ai"]["provider"] == "gemini"
-    assert data["ai"]["model"] == "gemini-3.6-flash"
-    assert data["ai"]["api_key_env"] == "GOOGLE_API_KEY"
-    StorageManager(data_dir=str(tmp_path), config_path=str(target)).load_config()
+    assert "provider" not in data["ai"]
+    assert data["ai"]["models"] == [
+        {
+            "provider": "gemini",
+            "model": "gemini-3.5-flash-lite",
+            "api_key_env": "GOOGLE_API_KEY",
+        },
+        {
+            "provider": "gemini",
+            "model": "gemini-3.1-flash-lite",
+            "api_key_env": "GOOGLE_API_KEY",
+        },
+    ]
+    loaded = StorageManager(data_dir=str(tmp_path), config_path=str(target)).load_config()
+    assert [entry.model for entry in loaded.ai.models] == [
+        "gemini-3.5-flash-lite",
+        "gemini-3.1-flash-lite",
+    ]
 
 
 def test_prepare_honors_openai_compatible_overrides(tmp_path, monkeypatch):
@@ -92,4 +111,35 @@ def test_prepare_honors_openai_compatible_overrides(tmp_path, monkeypatch):
     assert data["ai"]["model"] == "qwen3.5"
     assert data["ai"]["api_key_env"] == "LLM_API_KEY"
     assert data["ai"]["base_url"] == "https://example.com/v1"
+    StorageManager(data_dir=str(tmp_path), config_path=str(target)).load_config()
+
+
+def test_prepare_uses_gemini_fallback_when_provider_override_has_no_model(tmp_path, monkeypatch):
+    monkeypatch.setenv("HORIZON_AI_PROVIDER", "gemini")
+    monkeypatch.delenv("HORIZON_AI_MODEL", raising=False)
+    monkeypatch.setenv("GOOGLE_API_KEY", "gemini-key")
+    target = tmp_path / "config.json"
+
+    prepare.prepare_config(source=GITHUB_CONFIG, target=target)
+    data = json.loads(target.read_text(encoding="utf-8"))
+
+    assert [entry["model"] for entry in data["ai"]["models"]] == [
+        "gemini-3.5-flash-lite",
+        "gemini-3.1-flash-lite",
+    ]
+    StorageManager(data_dir=str(tmp_path), config_path=str(target)).load_config()
+
+
+def test_prepare_keeps_explicit_gemini_model_without_fallback(tmp_path, monkeypatch):
+    monkeypatch.setenv("HORIZON_AI_PROVIDER", "gemini")
+    monkeypatch.setenv("HORIZON_AI_MODEL", "gemini-3.5-flash-lite")
+    monkeypatch.setenv("GOOGLE_API_KEY", "gemini-key")
+    target = tmp_path / "config.json"
+
+    prepare.prepare_config(source=GITHUB_CONFIG, target=target)
+    data = json.loads(target.read_text(encoding="utf-8"))
+
+    assert data["ai"]["provider"] == "gemini"
+    assert data["ai"]["model"] == "gemini-3.5-flash-lite"
+    assert "models" not in data["ai"]
     StorageManager(data_dir=str(tmp_path), config_path=str(target)).load_config()
