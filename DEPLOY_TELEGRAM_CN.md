@@ -35,7 +35,7 @@
 
 如果不用 DeepSeek，可改存下面任意一个密钥（无需改代码）：
 
-- `GOOGLE_API_KEY`：Gemini，默认模型 `gemini-3.6-flash`
+- `GOOGLE_API_KEY`：Gemini。默认主模型 `gemini-3.5-flash-lite`，额度用尽时自动回退到 `gemini-3.1-flash-lite`，更适合 Google AI Studio 免费档
 - `GROQ_API_KEY`：Groq（OpenAI 兼容接口）
 - `OPENAI_API_KEY`：OpenAI
 - `LLM_API_KEY`：任意 OpenAI 兼容服务的 Key，同时设置 Variables：`HORIZON_AI_PROVIDER=openai`、`HORIZON_AI_BASE_URL`、`HORIZON_AI_MODEL`、`HORIZON_AI_API_KEY_ENV=LLM_API_KEY`

@@ -13,7 +13,8 @@ editing the JSON file:
 If those overrides are unset and the default key is missing, the first
 available known key is selected (DeepSeek, Gemini, Groq, OpenAI, and other
 Horizon providers). Groq and other OpenAI-compatible gateways use
-provider=openai plus a base URL.
+provider=openai plus a base URL. Gemini auto-config uses Horizon's
+ai.models fallback: gemini-3.5-flash-lite, then gemini-3.1-flash-lite.
 """
 
 from __future__ import annotations
@@ -45,7 +46,7 @@ AUTO_PROVIDERS: list[dict[str, str | None]] = [
     },
     {
         "provider": "gemini",
-        "model": "gemini-3.6-flash",
+        "model": "gemini-3.5-flash-lite",
         "api_key_env": "GOOGLE_API_KEY",
         "base_url": None,
     },
@@ -106,7 +107,7 @@ PROVIDER_DEFAULTS: dict[str, dict[str, str | None]] = {
         "base_url": "https://api.deepseek.com",
     },
     "gemini": {
-        "model": "gemini-3.6-flash",
+        "model": "gemini-3.5-flash-lite",
         "api_key_env": "GOOGLE_API_KEY",
         "base_url": None,
     },
@@ -140,6 +141,20 @@ PROVIDER_DEFAULTS: dict[str, dict[str, str | None]] = {
         "api_key_env": "ATLASCLOUD_API_KEY",
         "base_url": "https://api.atlascloud.ai/v1",
     },
+}
+
+# Google AI Studio free-tier quotas are per model. Keep a second lite model
+# so a daily cap on the primary model does not fail the whole digest.
+GEMINI_FALLBACK_MODEL = "gemini-3.1-flash-lite"
+_AI_MODEL_ENTRY_KEYS = {
+    "provider",
+    "model",
+    "base_url",
+    "api_key_env",
+    "chatgpt_account",
+    "extra_body",
+    "azure_endpoint_env",
+    "api_version",
 }
 
 
@@ -208,12 +223,46 @@ def _apply_ai_settings(ai: dict[str, Any]) -> dict[str, Any]:
     elif _env("HORIZON_AI_PROVIDER") and not PROVIDER_DEFAULTS.get(provider, {}).get("base_url"):
         updated.pop("base_url", None)
 
-    print(
-        "Using AI provider "
-        f"{updated.get('provider')} / {updated.get('model')} "
-        f"(api_key_env={updated.get('api_key_env')})."
-    )
+    if updated.get("provider") == "gemini" and not _env("HORIZON_AI_MODEL"):
+        updated = _gemini_fallback_config(updated)
+
+    if "models" in updated:
+        names = " -> ".join(
+            f"{entry.get('provider')}/{entry.get('model')}" for entry in updated["models"]
+        )
+        print(f"Using AI model fallback chain: {names}.")
+    else:
+        print(
+            "Using AI provider "
+            f"{updated.get('provider')} / {updated.get('model')} "
+            f"(api_key_env={updated.get('api_key_env')})."
+        )
     return updated
+
+
+def _gemini_fallback_config(ai: dict[str, Any]) -> dict[str, Any]:
+    """Rewrite a single Gemini config into Horizon's ordered ai.models list."""
+    api_key_env = str(ai.get("api_key_env") or "GOOGLE_API_KEY")
+    primary = str(ai.get("model") or PROVIDER_DEFAULTS["gemini"]["model"])
+    models = [
+        {
+            "provider": "gemini",
+            "model": primary,
+            "api_key_env": api_key_env,
+        }
+    ]
+    if primary != GEMINI_FALLBACK_MODEL:
+        models.append(
+            {
+                "provider": "gemini",
+                "model": GEMINI_FALLBACK_MODEL,
+                "api_key_env": api_key_env,
+            }
+        )
+    rewritten = {key: value for key, value in ai.items() if key not in _AI_MODEL_ENTRY_KEYS}
+    rewritten.pop("provider_chain", None)
+    rewritten["models"] = models
+    return rewritten
 
 
 def prepare_config(
